@@ -13,11 +13,12 @@ import { ConfigurationInterface } from "@/helpers/ConfigHelper";
 import { mobileTheme } from "./mobileTheme";
 import { cssUrl, formatDate, formatDuration } from "./util";
 import { NotificationPermissionBanner } from "./NotificationPermissionBanner";
-import { navLinks } from "./MobileAppBar";
+import { MobileAnnouncementBar } from "./MobileAnnouncementBar";
+import { MAX_HEADER_LINKS, navLinks } from "./MobileAppBar";
 import { MAX_LINK_TABS } from "./MobileTabBar";
 import { PageHead, Pill, PillRow, Plate, PlateSection, Row, RowList, TextLink, Thumb } from "./kit";
 import { ScreenSkeleton } from "./ScreenSkeleton";
-import { filterVisibleLinks, topLevelLinks, useChurchLinks } from "../hooks/useConfig";
+import { filterVisibleLinks, folderChildren, topLevelLinks, useChurchLinks } from "../hooks/useConfig";
 import { useEngagementSort } from "../hooks/useEngagementSort";
 import { EmptyDashboardPlaceholder } from "./EmptyDashboardPlaceholder";
 import { memberGivingYearLimit } from "../helpers/givingYears";
@@ -25,8 +26,10 @@ import { loadDailyVerse, type DailyVerse } from "../helpers/dailyVerses";
 import { AutoScrollStrip } from "@/components/elements/AutoScrollStrip";
 import { LINK_VIEW_COUNTS_KEY, linkId, linkTarget, openExternal } from "../helpers/dashboardLinks";
 import { useMyAttendance, useMyCards, useMyFormSubmissions, useMyTasks } from "../helpers/myRecords";
-import { AttendanceTeaser, EventsTeaser, FormsTeaser, GivingTeaser, GroupsTeaser, ServingTeaser, TasksTeaser, useGivingSummary, useLatestPosts, useMyGroups, useUpcomingEvents, useUpcomingServing } from "./HomeTeasers";
+import { AttendanceTeaser, EventsTeaser, FormsTeaser, GivingTeaser, GroupsTeaser, ServingTeaser, TasksTeaser, useGivingSummary, useLatestPosts, useMyGroups, usePublicRegisterableEvents, useUpcomingEvents, useUpcomingServing } from "./HomeTeasers";
 import { NewsCard, PostSheet } from "./NewsCard";
+import { useChurchPlaylists } from "./SermonCard";
+import { newestSermonsFirst, sermonThumbnail } from "@/helpers/sermonList";
 import type { PostInterface } from "@/helpers/interfaces";
 
 interface Props {
@@ -38,6 +41,7 @@ const NEWS_POSTS = 5;
 
 // Photo links featured above the list in the "Grid and list" and "Scrolling (automatic) and list" layouts.
 const FEATURED_TILES = 3;
+const LISTED_TILES = 3;
 
 export const linkPhoto = (l: LinkInterface) => (l as unknown as { photo?: string }).photo;
 
@@ -126,17 +130,14 @@ export const DashboardPage = ({ config }: Props) => {
     queryKey: ["sermons", churchId],
     queryFn: async () => {
       const result = await ApiHelper.getAnonymous(`/sermons/public/${churchId}`, "ContentApi");
-      const list: SermonInterface[] = Array.isArray(result)
-        ? result.filter((s: any) => s && s.id && s.title)
-        : [];
-      list.sort((a, b) => new Date(b.publishDate || 0).getTime() - new Date(a.publishDate || 0).getTime());
-      return list;
+      return newestSermonsFirst(result);
     },
     enabled: !!churchId && hasSermonsLink,
     staleTime: 5 * 60 * 1000,
     gcTime: 15 * 60 * 1000
   });
   const latest = hasSermonsLink ? sermons[0] : undefined;
+  const { data: playlists = [] } = useChurchPlaylists(latest?.playlistId && !latest.thumbnail?.trim() ? churchId : undefined);
 
   const signedIn = !!(context?.user);
   const has = (type: string) => signedIn && allLinks.some((l) => l.linkType === type);
@@ -152,7 +153,10 @@ export const DashboardPage = ({ config }: Props) => {
   const groups = useMyGroups(has("groups") || homeAttendance);
   const { data: attendance = [] } = useMyAttendance(homeAttendance);
   const { data: formSubmissions = [] } = useMyFormSubmissions(homeForms);
-  const events = useUpcomingEvents(signedIn);
+  const memberEvents = useUpcomingEvents(signedIn);
+  // Signed-out visitors see the church's registration-enabled events, each with a Register link.
+  const publicEvents = usePublicRegisterableEvents(churchId, !signedIn);
+  const events = signedIn ? memberEvents : publicEvents;
   const { data: myCards = [] } = useMyCards(signedIn);
   const { data: myTasks = [] } = useMyTasks(context?.person?.id || context?.userChurch?.person?.id, signedIn);
   // The teaser shows this year's total, so it steps aside (donation link falls back to a pill) when the church hides this year.
@@ -160,22 +164,33 @@ export const DashboardPage = ({ config }: Props) => {
   const givingSummary = useGivingSummary(showGiving);
   const showServing = serving.upcoming.length > 0;
   const showGroups = has("groups") && groups.length > 0;
-  const showEvents = signedIn && events.length > 0;
+  const showEvents = events.length > 0;
 
   // Tiles skip the tab-bar dedupe so a photo-link church still gets its whole menu on Home.
   const tileLinks = useMemo(() => links.filter((l) => linkPhoto(l) && linkTarget(l)), [links]);
 
-  // Links already in the tab bar, shown as tiles, or shown as their own section don't repeat as pills.
-  const pillLinks = useMemo(() => {
-    const tabRoutes = new Set(navLinks(links, MAX_LINK_TABS).map((t) => t.route));
-    return links.filter((l) => {
-      if (l.linkType === "votd" || linkPhoto(l) || (latest && l.linkType === "sermons")) return false;
-      if ((showServing && l.linkType === "plans") || (showGroups && l.linkType === "groups") || (showGiving && l.linkType === "donation")) return false;
-      const target = linkTarget(l);
-      return !!target && !tabRoutes.has(target.href);
-    });
-  }, [links, latest, showServing, showGroups, showGiving]);
+  // Routes in the menu on screen: the phone tab bar, or the desktop header on md+.
+  const menuRoutes = useMemo(() => new Set(navLinks(links, desktop ? MAX_HEADER_LINKS : MAX_LINK_TABS).map((t) => t.route)), [links, desktop]);
+
+  // Links already in the menu, shown as tiles, or shown as their own section don't repeat as pills.
+  const pillLinks = useMemo(() => links.filter((l) => {
+    if (l.linkType === "votd" || l.linkType === "folder" || linkPhoto(l) || (latest && l.linkType === "sermons")) return false;
+    if ((showServing && l.linkType === "plans") || (showGroups && l.linkType === "groups") || (showGiving && l.linkType === "donation")) return false;
+    const target = linkTarget(l);
+    return !!target && !menuRoutes.has(target.href);
+  }), [links, latest, showServing, showGroups, showGiving, menuRoutes]);
   const { sorted: sortedPills, increment: incrementViewCount } = useEngagementSort(pillLinks, LINK_VIEW_COUNTS_KEY, linkId);
+  // A folder below the menu lists its tabs as pills under its name (in admin order); one in the menu keeps them on its own screen.
+  const footerFolders = useMemo(() => links
+    .filter((l) => l.linkType === "folder" && linkTarget(l) && !menuRoutes.has(linkTarget(l)!.href))
+    .map((folder) => ({
+      folder,
+      children: folderChildren(allLinks, folder.id).filter((c) => {
+        const target = linkTarget(c);
+        return !!target && !menuRoutes.has(target.href);
+      })
+    }))
+    .filter((g) => g.children.length > 0), [links, allLinks, menuRoutes]);
 
   const hideSignInPrompt = appearance?.mobileHideSignInPrompt === "true";
   const tileLayout = ["scroll", "autoscroll", "list", "gridlist", "autoscrolllist"].includes(appearance?.mobileTileLayout || "") ? appearance!.mobileTileLayout : "grid";
@@ -193,9 +208,11 @@ export const DashboardPage = ({ config }: Props) => {
       </PageHead>
     );
 
-  if (isLoading && links.length === 0) return <ScreenSkeleton />;
+  const announcementBar = <MobileAnnouncementBar raw={config?.announcementBanner} navLinks={allLinks} />;
+
+  if (isLoading && links.length === 0) return <>{announcementBar}<ScreenSkeleton /></>;
   // Signed-out visitors still get the sign-in prompt while Home has nothing else to show.
-  if (links.length === 0) return <EmptyDashboardPlaceholder config={config} head={signedIn || hideSignInPrompt ? undefined : head} />;
+  if (links.length === 0) return <>{announcementBar}<EmptyDashboardPlaceholder config={config} head={signedIn || hideSignInPrompt ? undefined : head} /></>;
 
   const banner = <NotificationPermissionBanner enabled={!!jwt} />;
 
@@ -219,16 +236,21 @@ export const DashboardPage = ({ config }: Props) => {
     </Box>
   );
 
-  // The combined layouts feature the first few photo links and list the rest beneath; More lists them all.
+  // The combined layouts list at most three photo links beneath the tiles; All opens More, which lists them all.
+  // Grid and list features the first three and lists the next three. Scrolling (automatic) and list moves every
+  // photo link (so the row moves on wide screens too) and lists beneath it the first three photo links not already
+  // in the menu (three on phones, five where the header shows).
   const combinedTiles = tileLayout === "gridlist" || tileLayout === "autoscrolllist";
-  const featuredTiles = combinedTiles ? tileLinks.slice(0, FEATURED_TILES) : tileLinks;
-  const restTiles = combinedTiles ? tileLinks.slice(FEATURED_TILES) : [];
+  const featuredTiles = tileLayout === "gridlist" ? tileLinks.slice(0, FEATURED_TILES) : tileLinks;
+  const listedTiles = tileLayout === "gridlist"
+    ? tileLinks.slice(FEATURED_TILES, FEATURED_TILES + LISTED_TILES)
+    : tileLayout === "autoscrolllist" ? tileLinks.filter((l) => !menuRoutes.has(linkTarget(l)!.href)).slice(0, LISTED_TILES) : [];
 
   const tileSection = tileLinks.length > 0 && (
     <PlateSection
       data-testid="home-tiles-section"
       title={churchName || undefined}
-      action={restTiles.length > 0 ? <TextLink href="/mobile/more">{Locale.label("mobile.dashboard.all")}</TextLink> : undefined}
+      action={combinedTiles && tileLinks.length > FEATURED_TILES ? <TextLink href="/mobile/more">{Locale.label("mobile.dashboard.all")}</TextLink> : undefined}
     >
       {tileLayout === "list"
         ? renderTileList(tileLinks)
@@ -236,7 +258,7 @@ export const DashboardPage = ({ config }: Props) => {
         : tileLayout === "scroll" || tileLayout === "autoscroll" || tileLayout === "autoscrolllist"
           ? renderTileStrip(featuredTiles, tileLayout !== "scroll")
           : renderTileGrid(featuredTiles)}
-      {restTiles.length > 0 && <Box data-testid="home-tile-list" sx={{ mt: "8px" }}>{renderTileList(restTiles)}</Box>}
+      {listedTiles.length > 0 && <Box data-testid="home-tile-list" sx={{ mt: "8px" }}>{renderTileList(listedTiles)}</Box>}
     </PlateSection>
   );
 
@@ -261,7 +283,7 @@ export const DashboardPage = ({ config }: Props) => {
       <Row
         href={`/mobile/sermons/${latest.id}${latest.title ? `?title=${encodeURIComponent(latest.title)}` : ""}`}
         leading={(
-          <Thumb src={latest.thumbnail || undefined}>
+          <Thumb src={sermonThumbnail(latest, playlists)}>
             <PlayArrowIcon sx={{ position: "absolute", left: 6, bottom: 4, fontSize: 20, color: "#fff" }} />
           </Thumb>
         )}
@@ -285,24 +307,32 @@ export const DashboardPage = ({ config }: Props) => {
     </PlateSection>
   );
 
-  const moreSection = sortedPills.length > 0 && (
+  const renderPill = (l: LinkInterface) => {
+    const target = linkTarget(l)!;
+    const count = () => incrementViewCount(linkId(l));
+    return target.external
+      ? <Pill key={linkId(l)} onClick={() => { count(); openExternal(target.href); }}>{l.text}</Pill>
+      : <Pill key={linkId(l)} href={target.href} onClick={count}>{l.text}</Pill>;
+  };
+
+  const moreSection = sortedPills.length + footerFolders.length > 0 && (
     <PlateSection title={churchName ? Locale.label("mobile.dashboard.moreFrom").replace("{}", churchName) : Locale.label("mobile.components.more")}>
-      <PillRow>
-        {sortedPills.map((l) => {
-          const target = linkTarget(l)!;
-          const count = () => incrementViewCount(linkId(l));
-          return target.external
-            ? <Pill key={linkId(l)} onClick={() => { count(); openExternal(target.href); }}>{l.text}</Pill>
-            : <Pill key={linkId(l)} href={target.href} onClick={count}>{l.text}</Pill>;
-        })}
-      </PillRow>
+      {sortedPills.length > 0 && <PillRow>{sortedPills.map(renderPill)}</PillRow>}
+      {footerFolders.map((g, i) => (
+        <Box key={linkId(g.folder)} data-testid="home-folder-pills">
+          <Typography sx={{ mt: i === 0 && sortedPills.length === 0 ? 0 : "14px", mb: "8px", fontSize: 13, fontWeight: 600, color: tc.textSecondary }}>{g.folder.text}</Typography>
+          <PillRow>{g.children.map(renderPill)}</PillRow>
+        </Box>
+      ))}
     </PlateSection>
   );
 
   const servingSection = showServing && <ServingTeaser {...serving} />;
   const tasksSection = myCards.length + myTasks.length > 0 && <TasksTeaser cards={myCards} tasks={myTasks} />;
   const groupsSection = showGroups && <GroupsTeaser groups={groups} />;
-  const eventsSection = showEvents && <EventsTeaser events={events} />;
+  const eventsSection = showEvents && (signedIn
+    ? <EventsTeaser events={events} />
+    : <EventsTeaser events={events} registerLinks action={events.length > 3 ? <TextLink href="/mobile/groups">{Locale.label("mobile.dashboard.allUpcomingEvents")}</TextLink> : undefined} />);
   const attendanceSection = homeAttendance && attendance.length > 0 && <AttendanceTeaser attendance={attendance} groups={groups} />;
   const formsSection = homeForms && formSubmissions.length > 0 && <FormsTeaser submissions={formSubmissions} />;
   const givingSection = showGiving && <GivingTeaser summary={givingSummary} canGive={config?.allowDonations !== false} />;
@@ -313,6 +343,7 @@ export const DashboardPage = ({ config }: Props) => {
 
   return (
     <Box>
+      {announcementBar}
       {head}
       {desktop && wide && narrow ? (
         <Box sx={{ display: "grid", gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)", gap: "24px", alignItems: "start" }}>

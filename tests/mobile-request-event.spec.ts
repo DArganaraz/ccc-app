@@ -28,6 +28,8 @@ async function fillRoomRequest(page: Page, roomName: RegExp): Promise<void> {
 }
 
 test.describe("Mobile event request (CA-1)", () => {
+  // afterEach deletes every pending "Test Request", so a parallel worker would remove another test's request.
+  test.describe.configure({ mode: "serial" });
   test.afterEach(async () => {
     // Clean up pending requests created during test.
     const jwt = await demoJwt();
@@ -99,8 +101,230 @@ test.describe("Mobile event request (CA-1)", () => {
     }
   });
 
+  // #1593: a room or resource switched to Inactive in B1 Admin is left out of the request pickers.
+  test("inactive rooms and resources are hidden from the pickers", async ({ page }) => {
+    const jwt = await demoJwt();
+    const ctx = await request.newContext();
+    const auth = { headers: { Authorization: "Bearer " + jwt } };
+    const stamp = Date.now();
+    const roomName = `Zacchaeus Retired Room ${stamp}`;
+    const resourceName = `Zacchaeus Retired Van ${stamp}`;
+    const roomId = (await (await ctx.post(`${API_BASE}/content/rooms`, { ...auth, data: [{ name: roomName, active: false }] })).json())[0].id;
+    const resourceId = (await (await ctx.post(`${API_BASE}/content/resources`, { ...auth, data: [{ name: resourceName, active: false }] })).json())[0].id;
+    try {
+      await page.goto("/mobile/requestEvent");
+      await expect(mobileLogoutButton(page)).toBeVisible({ timeout: 30000 });
+      await page.getByTestId("booking-rooms").click();
+      await expect(page.getByRole("option", { name: /Sanctuary/i })).toBeVisible();
+      await expect(page.getByRole("option", { name: new RegExp(roomName) })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+
+      await page.getByTestId("booking-resources").click();
+      await expect(page.getByRole("option", { name: /Projector/i })).toBeVisible();
+      await expect(page.getByRole("option", { name: new RegExp(resourceName) })).toHaveCount(0);
+    } finally {
+      await ctx.delete(`${API_BASE}/content/rooms/${roomId}`, auth).catch(() => {});
+      await ctx.delete(`${API_BASE}/content/resources/${resourceId}`, auth).catch(() => {});
+      await ctx.dispose();
+    }
+  });
+
+  // #1650: a category groups rooms and resources under a heading; uncategorized items trail with no heading.
+  test("rooms and resources are grouped under their category headings", async ({ page }) => {
+    const jwt = await demoJwt();
+    const ctx = await request.newContext();
+    const auth = { headers: { Authorization: "Bearer " + jwt } };
+    const stamp = Date.now();
+    const category = `Zacchaeus Wing ${stamp}`;
+    const roomName = `Zacchaeus Stage ${stamp}`;
+    const gear = `Zacchaeus Gear ${stamp}`;
+    const resourceName = `Zacchaeus Mic ${stamp}`;
+    const roomId = (await (await ctx.post(`${API_BASE}/content/rooms`, { ...auth, data: [{ name: roomName, categoryName: category }] })).json())[0].id;
+    const resourceId = (await (await ctx.post(`${API_BASE}/content/resources`, { ...auth, data: [{ name: resourceName, categoryName: gear }] })).json())[0].id;
+    const listboxOrder = () => page.locator('[role="listbox"] > li').evaluateAll((els) => els.map((el) => ({
+      heading: el.classList.contains("MuiListSubheader-root"),
+      text: (el.textContent || "").trim()
+    })));
+    try {
+      await page.goto("/mobile/requestEvent");
+      await expect(mobileLogoutButton(page)).toBeVisible({ timeout: 30000 });
+      await page.getByTestId("booking-rooms").click();
+      await expect(page.getByRole("listbox").locator(".MuiListSubheader-root").filter({ hasText: category })).toBeVisible();
+      const rooms = await listboxOrder();
+      const h = rooms.findIndex((r) => r.heading && r.text === category);
+      const stage = rooms.findIndex((r) => !r.heading && r.text.startsWith(roomName));
+      const sanctuary = rooms.findIndex((r) => !r.heading && r.text.startsWith("Sanctuary"));
+      expect(h).toBeGreaterThanOrEqual(0);
+      expect(stage).toBeGreaterThan(h);
+      expect(sanctuary).toBeGreaterThan(stage);
+      expect(rooms.slice(sanctuary).some((r) => r.heading)).toBe(false);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+
+      await page.getByTestId("booking-resources").click();
+      await expect(page.getByRole("listbox").locator(".MuiListSubheader-root").filter({ hasText: gear })).toBeVisible();
+      await expect(page.getByRole("option", { name: new RegExp(resourceName) })).toBeVisible();
+    } finally {
+      await ctx.delete(`${API_BASE}/content/rooms/${roomId}`, auth).catch(() => {});
+      await ctx.delete(`${API_BASE}/content/resources/${resourceId}`, auth).catch(() => {});
+      await ctx.dispose();
+    }
+  });
+
+  // #1653: the resource picker shows how many of an item the church has, the way rooms show seats.
+  test("resource picker shows the quantity on hand", async ({ page }) => {
+    const jwt = await demoJwt();
+    const ctx = await request.newContext();
+    const auth = { headers: { Authorization: "Bearer " + jwt } };
+    const stamp = Date.now();
+    const chairsName = `Zacchaeus Folding Chairs ${stamp}`;
+    const easelName = `Zacchaeus Easel ${stamp}`;
+    const saved = await (await ctx.post(`${API_BASE}/content/resources`, {
+      ...auth,
+      data: [{ name: chairsName, description: "Gray metal chairs", quantity: 70 }, { name: easelName, description: "Wooden easel", quantity: 1 }]
+    })).json();
+    try {
+      await page.goto("/mobile/requestEvent");
+      await expect(mobileLogoutButton(page)).toBeVisible({ timeout: 30000 });
+      await page.getByTestId("booking-resources").click();
+      const chairs = page.getByRole("option", { name: new RegExp(chairsName) });
+      await expect(chairs).toContainText("70 available");
+      await expect(chairs).toContainText("Gray metal chairs");
+      const easel = page.getByRole("option", { name: new RegExp(easelName) });
+      await expect(easel).toContainText("Wooden easel");
+      await expect(easel).not.toContainText("available");
+    } finally {
+      for (const r of saved) await ctx.delete(`${API_BASE}/content/resources/${r.id}`, auth).catch(() => {});
+      await ctx.dispose();
+    }
+  });
+
+  // #1652: a requester asks for part of a pooled resource (40 of 70 chairs) instead of the whole stock.
+  test("requester enters how many of a pooled resource they need", async ({ page }) => {
+    const jwt = await demoJwt();
+    const ctx = await request.newContext();
+    const auth = { headers: { Authorization: "Bearer " + jwt } };
+    const stamp = Date.now();
+    const chairsName = `Zacchaeus Folding Chairs ${stamp}`;
+    const easelName = `Zacchaeus Easel ${stamp}`;
+    const saved = await (await ctx.post(`${API_BASE}/content/resources`, {
+      ...auth,
+      data: [{ name: chairsName, quantity: 70 }, { name: easelName, quantity: 1 }]
+    })).json();
+    const [chairs, easel] = saved;
+    try {
+      await page.goto("/mobile/requestEvent");
+      await expect(mobileLogoutButton(page)).toBeVisible({ timeout: 30000 });
+      await page.getByTestId("request-title").locator("input").fill(`Test Request ${stamp}`);
+      await page.getByTestId("booking-resources").click();
+      await page.getByRole("option", { name: new RegExp(chairsName) }).click();
+      await page.getByRole("option", { name: new RegExp(easelName) }).click();
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+
+      const qty = page.getByTestId("booking-resource-quantity-" + chairs.id);
+      await expect(qty).toHaveValue("1");
+      await expect(page.getByTestId("booking-resource-quantity-" + easel.id)).toHaveCount(0);
+      await qty.fill("40");
+      await expect(qty).toHaveValue("40");
+
+      const submitted = page.waitForRequest((req) => req.url().includes("/events/request") && req.method() === "POST");
+      await page.getByTestId("request-submit").click();
+      const body = (await submitted).postDataJSON();
+      expect(body.resources).toEqual(expect.arrayContaining([
+        { resourceId: chairs.id, quantity: 40 },
+        { resourceId: easel.id, quantity: 1 }
+      ]));
+      await expect(page.getByTestId("request-outcome")).toBeVisible({ timeout: 15000 });
+    } finally {
+      for (const r of saved) await ctx.delete(`${API_BASE}/content/resources/${r.id}`, auth).catch(() => {});
+      await ctx.dispose();
+    }
+  });
+
   test("no-approval room is approved immediately", async ({ page }) => {
     await fillRoomRequest(page, /Sanctuary/i);
     await expect(page.getByTestId("request-outcome")).toContainText(/Approved/i);
+  });
+});
+
+// #1585: My Requests shows the member's description and the reason from the rejection notification.
+test.describe("Mobile My Requests rejection reason", () => {
+  test("shows the description and the rejection reason from the decision notification", async ({ page }) => {
+    const start = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    await page.route("**/events/requests/mine", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([
+        { id: "EVTREJ1585A", title: "Donald Clark Retirement Party", start, approvalStatus: "rejected", description: "Cake and coffee in the fellowship hall after second service", bookings: [] },
+        { id: "EVTREJ1585B", title: "Youth Movie Night", start, approvalStatus: "approved", bookings: [{ id: "EBKREJ1585", roomId: "ROOMX", status: "rejected" }, { id: "EBKREJ1585C", resourceId: "RESX", status: "rejected" }] }
+      ])
+    }));
+    // The reason is read by person; /notifications/my marks everything read, so the page must not call it.
+    const markAllReadCalls: string[] = [];
+    page.on("request", (req) => { if (req.url().includes("/notifications/my")) markAllReadCalls.push(req.url()); });
+    await page.route("**/notifications/**/person/**", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([
+        { id: "NOT1585A", contentType: "event", contentId: "EVTREJ1585A", message: "Your event request \"Donald Clark Retirement Party\" was rejected: The hall is booked for a wedding that day" },
+        { id: "NOT1585B", contentType: "eventBooking", contentId: "EBKREJ1585", message: "Your request for Youth Room for \"Youth Movie Night\" was rejected." },
+        { id: "NOT1585C", contentType: "eventBooking", contentId: "EBKREJ1585C", message: "Your request for Projector for \"Youth Movie Night\" was rejected: Already lent out that weekend" }
+      ])
+    }));
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/mobile/myRequests");
+    await expect(page.getByTestId("request-card-EVTREJ1585A")).toBeVisible({ timeout: 30000 });
+    await expect(page.getByTestId("request-description-EVTREJ1585A")).toHaveText("Cake and coffee in the fellowship hall after second service");
+    await expect(page.getByTestId("request-reason-EVTREJ1585A")).toHaveText("Rejected: The hall is booked for a wedding that day");
+    await expect(page.getByTestId("request-card-EVTREJ1585B")).toBeVisible();
+    await expect(page.locator('[data-testid^="request-reason-"]')).toHaveCount(1);
+    await expect(page.getByTestId("request-booking-reason-EBKREJ1585C")).toContainText("rejected: Already lent out that weekend");
+    await expect(page.locator('[data-testid^="request-booking-reason-"]')).toHaveCount(1);
+    await expect(page.getByTestId("request-booking-reason-EBKREJ1585")).toHaveCount(0);
+    expect(markAllReadCalls).toEqual([]);
+  });
+});
+
+// #1588: the church can replace the page's lede with its own booking instructions (B1Admin > B1 Mobile).
+const BASE_URL = process.env.BASE_URL || "http://grace.localtest.me:3301";
+const DEFAULT_LEDE = "Staff will approve each room and item.";
+
+async function setRequestEventText(text: string) {
+  const jwt = await demoJwt();
+  const ctx = await request.newContext();
+  const headers = { Authorization: "Bearer " + jwt };
+  const all = await (await ctx.get(`${API_BASE}/membership/settings`, { headers })).json();
+  const row = { ...((all as any[]).find(s => s.keyName === "mobileRequestEventText") || { churchId: CHURCH_ID, keyName: "mobileRequestEventText" }), public: 1, value: text };
+  const res = await ctx.post(`${API_BASE}/membership/settings`, { headers, data: [row] });
+  if (!res.ok()) throw new Error(`settings save failed: ${res.status()}`);
+  await ctx.post(`${BASE_URL}/api/revalidate/grace`);
+  await ctx.dispose();
+}
+
+test.describe("Mobile event request instructions", () => {
+  // These change a church-wide setting the request page reads.
+  test.describe.configure({ mode: "serial" });
+  test.use({ viewport: { width: 390, height: 844 } });
+  test.afterAll(async () => { await setRequestEventText(""); });
+
+  test("shows the default line when the church has written nothing", async ({ page }) => {
+    await setRequestEventText("");
+    await page.goto("/mobile/requestEvent");
+    await expect(page.getByTestId("request-title")).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(DEFAULT_LEDE, { exact: true })).toBeVisible();
+  });
+
+  test("shows the church's own instructions, line breaks kept, in place of the default line", async ({ page }) => {
+    await setRequestEventText("Requests need two weeks' notice.\nDonald Clark confirms every booking.");
+    await page.goto("/mobile/requestEvent");
+    await expect(page.getByTestId("request-title")).toBeVisible({ timeout: 30000 });
+    const lede = page.getByText("Requests need two weeks' notice.", { exact: false });
+    await expect(lede).toBeVisible();
+    await expect(lede).toHaveText("Requests need two weeks' notice.\nDonald Clark confirms every booking.");
+    await expect(lede).toHaveCSS("white-space", "pre-line");
+    await expect(page.getByText(DEFAULT_LEDE, { exact: true })).toHaveCount(0);
   });
 });

@@ -13,6 +13,7 @@ import { ConfirmDeclineSheet } from "./ConfirmDeclineSheet";
 import { EventProcessor } from "../helpers/eventProcessor";
 import { attendanceSubtitle, attendanceTitle, useMyRegistrations, type MyAttendanceRecord, type MyFormSubmission } from "../helpers/myRecords";
 import { MyTaskSheet, TaskRow } from "./screens/CardSheet";
+import type { EventRow } from "./group/GroupCalendarTab";
 import { BigNumber, PersonAvatar, PlateSection, Row, RowList, StatusBadge, TextLink, type BadgeTone } from "./kit";
 
 interface UpcomingAssignment {
@@ -75,27 +76,34 @@ export const useMyGroups = (enabled: boolean) => {
 };
 
 // Expands recurring timeline events across this month and the next two, keeping future occurrences in date order.
-export const expandUpcomingEvents = (timeline: any[], now: Date = new Date()): UpcomingEvent[] => {
-  const normalized = EventProcessor.updateTime(timeline as any);
+const expandMonth = (normalized: ReturnType<typeof EventProcessor.updateTime>, month: Date, seen: Set<string>, from?: Date): UpcomingEvent[] => {
+  const items: UpcomingEvent[] = [];
+  EventProcessor.expandEventsForMonth(normalized, month).forEach((e) => {
+    const start = e.start as Date | string | undefined;
+    const date = start instanceof Date ? start : new Date(start as string);
+    if (isNaN(date.getTime()) || (from && date < from)) return;
+    const key = `evt-${e.id}-${date.getTime()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push({ key, eventId: e.id, date, title: e.title || Locale.label("mobile.me.event"), href: e.groupId ? `/mobile/groups/${e.groupId}?activeTab=events` : "/mobile/groups", photoUrl: e.photoUrl || undefined });
+  });
+  return items;
+};
+
+export const expandUpcomingEvents = (timeline: EventRow[], now: Date = new Date()): UpcomingEvent[] => {
+  const normalized = EventProcessor.updateTime(timeline);
   const months = [new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1), new Date(now.getFullYear(), now.getMonth() + 2, 1)];
   const seen = new Set<string>();
-  const items: UpcomingEvent[] = [];
-  months.forEach((month) => {
-    EventProcessor.expandEventsForMonth(normalized, month).forEach((e: any) => {
-      const date = e.start instanceof Date ? e.start : new Date(e.start);
-      if (isNaN(date.getTime()) || date < now) return;
-      const key = `evt-${e.id}-${date.getTime()}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      items.push({ key, eventId: e.id, date, title: e.title || Locale.label("mobile.me.event"), href: e.groupId ? `/mobile/groups/${e.groupId}?activeTab=events` : "/mobile/groups", photoUrl: e.photoUrl || undefined });
-    });
-  });
+  const items = months.flatMap((month) => expandMonth(normalized, month, seen, now));
   return items.sort((a, b) => a.date.getTime() - b.date.getTime());
 };
 
+// Every occurrence in one month, past days included, for the Me page's month grid (#1644).
+export const expandMonthEvents = (timeline: EventRow[], month: Date): UpcomingEvent[] => expandMonth(EventProcessor.updateTime(timeline), month, new Set<string>());
+
 export const useUpcomingEvents = (enabled: boolean) => {
   // Same key as MePage, so both screens share one cache entry.
-  const { data } = useQuery<any[]>({
+  const { data } = useQuery<EventRow[]>({
     queryKey: ["/events/timeline"],
     queryFn: async () => {
       const data = await ApiHelper.get("/events/timeline", "ContentApi");
@@ -112,7 +120,7 @@ export const useUpcomingEvents = (enabled: boolean) => {
     const now = new Date();
     const items: HomeUpcomingEvent[] = [];
     const registered = new Set<string>();
-    (registrations || []).forEach((r: any) => {
+    (registrations || []).forEach((r) => {
       const date = r.event?.start ? new Date(r.event.start) : null;
       if (!date || isNaN(date.getTime()) || date < now || r.status === "cancelled") return;
       registered.add(`${r.eventId}-${date.getTime()}`);
@@ -124,6 +132,40 @@ export const useUpcomingEvents = (enabled: boolean) => {
     });
     return items.sort((a, b) => a.date.getTime() - b.date.getTime());
   }, [enabled, data, registrations]);
+};
+
+// The church's registration-enabled events, read anonymously so signed-out visitors can find one to register for.
+export const usePublicRegisterableEvents = (churchId: string | undefined, enabled: boolean) => {
+  const { data } = useQuery<EventRow[]>({
+    queryKey: ["events-public-registerable", churchId],
+    queryFn: async () => {
+      const data = await ApiHelper.getAnonymous(`/events/public/registerable/${churchId}`, "ContentApi");
+      return Array.isArray(data) ? data : [];
+    },
+    enabled: enabled && !!churchId,
+    staleTime: 5 * 60 * 1000
+  });
+  return useMemo<HomeUpcomingEvent[]>(() => {
+    if (!enabled) return [];
+    const now = new Date();
+    const items: HomeUpcomingEvent[] = [];
+    (data || []).forEach((event) => {
+      if (!event?.id) return;
+      let date: Date;
+      if (event.recurrenceRule) {
+        const next = expandUpcomingEvents([event], now)[0];
+        if (!next) return;
+        date = next.date;
+      } else {
+        // Not expandUpcomingEvents: its three-month window would hide an event further out.
+        date = new Date(event.start as string | Date);
+        const endTime = new Date(event.end || event.start || "").getTime();
+        if (isNaN(date.getTime()) || endTime < now.getTime()) return;
+      }
+      items.push({ kind: "event", key: `pub-${event.id}`, eventId: event.id, date, title: event.title || Locale.label("mobile.me.event"), href: `/mobile/register/${event.id}`, photoUrl: event.photoUrl || undefined });
+    });
+    return items.sort((a, b) => a.date.getTime() - b.date.getTime());
+  }, [enabled, data]);
 };
 
 // The church's latest published blog posts (optionally one category), read anonymously so signed-out visitors see them too.
@@ -161,17 +203,17 @@ export const ServingTeaser = ({ upcoming, queryKey }: ReturnType<typeof useUpcom
   const needsReply = upcoming.filter((a) => isStatus(a, "unconfirmed"));
   const rows = (needsReply.length ? needsReply : upcoming).slice(0, 2);
 
-  const respond = async (a: UpcomingAssignment, action: "accept" | "decline") => {
+  const respond = async (a: UpcomingAssignment, action: "accept" | "decline", declineReason = "") => {
     setBusyId(a.assignmentId);
     setError("");
     try {
-      await ApiHelper.post(`/assignments/${action}/${a.assignmentId}`, [], "DoingApi");
+      await ApiHelper.post(`/assignments/${action}/${a.assignmentId}`, action === "decline" ? { declineReason } : [], "DoingApi");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: ["/assignments/my"] })
       ]);
-    } catch (err: any) {
-      setError(err?.message || Locale.label("mobile.details.unableToRespond").replace("{}", action));
+    } catch (err) {
+      setError((err as Error | undefined)?.message || Locale.label("mobile.details.unableToRespond").replace("{}", action));
     } finally {
       setBusyId("");
     }
@@ -203,7 +245,7 @@ export const ServingTeaser = ({ upcoming, queryKey }: ReturnType<typeof useUpcom
         })}
       </RowList>
       {error && <Typography sx={{ color: mobileTheme.colors.error, fontSize: 14, mt: "6px" }}>{error}</Typography>}
-      <ConfirmDeclineSheet open={!!declineTarget} onClose={() => setDeclineTarget(null)} onConfirm={() => { if (declineTarget) respond(declineTarget, "decline"); }} />
+      <ConfirmDeclineSheet open={!!declineTarget} onClose={() => setDeclineTarget(null)} onConfirm={(reason) => { if (declineTarget) respond(declineTarget, "decline", reason); }} />
     </PlateSection>
   );
 };
@@ -224,18 +266,21 @@ export const GroupsTeaser = ({ groups }: { groups: GroupInterface[] }) => (
   </PlateSection>
 );
 
-export const EventsTeaser = ({ events }: { events: HomeUpcomingEvent[] }) => (
-  <PlateSection id="dashboard-events" title={Locale.label("mobile.dashboard.upcomingEvents")} action={<TextLink href="/mobile/me?view=upcoming">{Locale.label("mobile.dashboard.allUpcomingEvents")}</TextLink>}>
+// registerLinks: signed-out rows end in a Register link instead of opening the member's timeline entry.
+export const EventsTeaser = ({ events, action, registerLinks = false }: { events: HomeUpcomingEvent[]; action?: React.ReactNode; registerLinks?: boolean }) => (
+  <PlateSection id="dashboard-events" title={Locale.label("mobile.dashboard.upcomingEvents")} action={action === undefined && !registerLinks ? <TextLink href="/mobile/me?view=upcoming">{Locale.label("mobile.dashboard.allUpcomingEvents")}</TextLink> : action}>
     <RowList>
       {events.slice(0, 3).map((e) => (
         <Row
           key={e.key}
-          href={e.href}
+          href={registerLinks ? undefined : e.href}
           data-testid="dashboard-event-row"
           leading={e.photoUrl ? <Box component="img" src={e.photoUrl} alt="" loading="lazy" data-testid="dashboard-event-photo" sx={{ width: 64, height: 36, objectFit: "cover", borderRadius: "6px", flexShrink: 0, display: "block" }} /> : undefined}
           title={e.title}
           subtitle={DateHelper.prettyDateTime(e.date)}
-          trailing={<StatusBadge tone={upcomingKindMeta[e.kind].tone} data-testid="dashboard-event-badge">{Locale.label(upcomingKindMeta[e.kind].label)}</StatusBadge>}
+          trailing={registerLinks
+            ? <TextLink href={e.href}>{Locale.label("mobile.group.register")}</TextLink>
+            : <StatusBadge tone={upcomingKindMeta[e.kind].tone} data-testid="dashboard-event-badge">{Locale.label(upcomingKindMeta[e.kind].label)}</StatusBadge>}
         />
       ))}
     </RowList>

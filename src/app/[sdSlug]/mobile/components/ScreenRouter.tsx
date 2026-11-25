@@ -6,7 +6,6 @@ import dynamic from "next/dynamic";
 import { Locale } from "@churchapps/apphelper";
 import { ScreenSkeleton } from "./ScreenSkeleton";
 import { ConfigurationInterface } from "@/helpers/ConfigHelper";
-import { HYMNS_ENABLED } from "@/features/hymns/enabled";
 import { PlaceholderPage } from "./PlaceholderPage";
 
 const loading = () => <ScreenSkeleton />;
@@ -23,6 +22,7 @@ const MessagesPage = dynamic(() => import("./screens/MessagesPage").then(m => ({
 const DonatePage = dynamic(() => import("./screens/DonatePage").then(m => ({ default: m.DonatePage })), { loading });
 const CheckinPage = dynamic(() => import("./screens/CheckinPage").then(m => ({ default: m.CheckinPage })), { loading });
 const PlansPage = dynamic(() => import("./screens/PlansPage").then(m => ({ default: m.PlansPage })), { loading });
+const SongsPage = dynamic(() => import("./screens/SongsPage").then(m => ({ default: m.SongsPage })), { loading });
 const RegistrationsPage = dynamic(() => import("./screens/RegistrationsPage").then(m => ({ default: m.RegistrationsPage })), { loading });
 const MePage = dynamic(() => import("./screens/MePage").then(m => ({ default: m.MePage })), { loading });
 const RequestEventPage = dynamic(() => import("./screens/RequestEventPage").then(m => ({ default: m.RequestEventPage })), { loading });
@@ -40,7 +40,6 @@ const MobileLoginScreen = dynamic(() => import("./screens/LoginPage").then(m => 
 const MoreCardsPage = dynamic(() => import("./screens/MoreCardsPage").then(m => ({ default: m.MoreCardsPage })), { loading });
 const FolderPage = dynamic(() => import("./screens/FolderPage").then(m => ({ default: m.FolderPage })), { loading });
 const NewsPage = dynamic(() => import("./screens/NewsPage").then(m => ({ default: m.NewsPage })), { loading });
-const HymnsPage = dynamic(() => import("./screens/HymnsPage").then(m => ({ default: m.HymnsPage })), { loading });
 
 interface Props {
   pageSlug: string;
@@ -66,9 +65,6 @@ export function ScreenRouter({ pageSlug, config }: Props) {
   switch (effectiveSlug) {
     case "dashboard": return <DashboardPage config={config} />;
     case "more": return <MoreCardsPage config={config} />;
-    case "hymns": return HYMNS_ENABLED
-      ? <HymnsPage churchId={config?.church?.id} />
-      : <PlaceholderPage title={Locale.label("mobile.notFound.title")} description={Locale.label("mobile.notFound.body")} actionLabel={Locale.label("mobile.notFound.backToHome")} actionHref="/mobile/dashboard" />;
     case "sermons": return <SermonsPage config={config} />;
     case "news": return <NewsPage config={config} />;
     case "groups":
@@ -80,6 +76,7 @@ export function ScreenRouter({ pageSlug, config }: Props) {
     case "service": return <CheckinPage config={config} />;
     case "plans":
     case "plan": return <PlansPage config={config} />;
+    case "songs": return <SongsPage config={config} />;
     case "votd": return <VotdPage />;
     case "bible": return <BiblePage />;
     case "notifications": return <NotificationsPage config={config} />;

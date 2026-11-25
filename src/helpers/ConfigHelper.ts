@@ -10,10 +10,40 @@ import { notFound } from "next/navigation";
 export interface ColorsInterface { primary: string, contrast: string, header: string }
 export interface LogoInterface { url: string, image: string }
 export interface ButtonInterface { text: string, url: string }
-export interface ServiceInterface { videoUrl: string, serviceTime: string, duration: string, earlyStart: string, chatBefore: string, chatAfter: string, provider: string, providerKey: string, localCountdownTime?: Date, localStartTime?: Date, localEndTime?: Date, localChatStart?: Date, localChatEnd?: Date, label: string }
+export interface ServiceInterface {
+  videoUrl: string;
+  serviceTime: string;
+  duration: string;
+  earlyStart: string;
+  chatBefore: string;
+  chatAfter: string;
+  provider: string;
+  providerKey: string;
+  localCountdownTime?: Date;
+  localStartTime?: Date;
+  localEndTime?: Date;
+  localChatStart?: Date;
+  localChatEnd?: Date;
+  label: string;
+}
 export interface AppThemeModeColors { background: string, surface: string, primary: string, primaryContrast: string, secondary: string, textColor: string }
 export interface AppThemeConfig { light: AppThemeModeColors, dark: AppThemeModeColors }
-export interface ConfigurationInterface { keyName?: string, siteId?: string, navLinks?: LinkInterface[], church: ChurchInterface, appearance: AppearanceInterface, allowDonations:boolean, hasWebsite:boolean, globalStyles:GlobalStyleInterface, homePage?: PageInterface, appTheme?: AppThemeConfig, hidePublicSite?: boolean, ga4MeasurementId?: string, blogFooterHtml?: string }
+export interface ConfigurationInterface {
+  keyName?: string;
+  siteId?: string;
+  navLinks?: LinkInterface[];
+  church: ChurchInterface;
+  appearance: AppearanceInterface;
+  allowDonations:boolean;
+  hasWebsite:boolean;
+  globalStyles:GlobalStyleInterface;
+  homePage?: PageInterface;
+  appTheme?: AppThemeConfig;
+  hidePublicSite?: boolean;
+  ga4MeasurementId?: string;
+  blogFooterHtml?: string;
+  announcementBanner?: string;
+}
 
 // Prod caches config for 5 min; dev/test fetch fresh so content/style edits show immediately.
 const CONFIG_REVALIDATE_SECONDS = process.env.NODE_ENV === "production" ? 300 : 0;
@@ -54,18 +84,18 @@ export class ConfigHelper {
     const church: ChurchInterface = await fetchCached("/churches/lookup/?subDomain=" + keyName, "MembershipApi", keyName);
     // An unknown subdomain comes back as {} (200). Every later call would ask for /…/undefined (Sentry B1-APP-EP).
     if (!church?.id) notFound();
-    const siteId = (church as any).siteId || "";
+    const siteId = (church as ChurchInterface & { siteId?: string }).siteId || "";
     const [appearance, tabs, homePage, gatewayConfigured, globalStyles, contentSettings] = await Promise.all([
       fetchCached<AppearanceInterface>("/settings/public/" + church.id, "MembershipApi", keyName),
       fetchCachedOrNull<LinkInterface[]>("/links/church/" + church.id + "?category=" + navCategory + (siteId ? "&siteId=" + siteId : ""), "ContentApi", keyName),
       fetchCachedOrNull<PageInterface>("/pages/" + church.id + "/tree?url=/" + (siteId ? "&siteId=" + siteId : ""), "ContentApi", keyName),
       fetchCachedOrNull<{ configured?: boolean }>("/gateways/configured/" + church.id, "GivingApi", keyName),
       fetchCachedOrNull<GlobalStyleInterface>("/globalStyles/church/" + church.id + (siteId ? "?siteId=" + siteId : ""), "ContentApi", keyName),
-      fetchCachedOrNull<{ hidePublicSite?: string, ga4MeasurementId?: string, blogFooterHtml?: string }>("/settings/public/" + church.id, "ContentApi", keyName).catch((): null => null)
+      fetchCachedOrNull<{ hidePublicSite?: string, ga4MeasurementId?: string, blogFooterHtml?: string, announcementBanner?: string }>("/settings/public/" + church.id, "ContentApi", keyName).catch((): null => null)
     ]);
     let appTheme: AppThemeConfig | undefined;
     try {
-      const rawTheme = (appearance as any)?.appTheme;
+      const rawTheme = (appearance as (AppearanceInterface & { appTheme?: string | AppThemeConfig }) | null)?.appTheme;
       if (rawTheme) {
         const themeData = typeof rawTheme === "string" ? JSON.parse(rawTheme) : rawTheme;
         if (themeData && themeData.light) appTheme = themeData;
@@ -79,6 +109,7 @@ export class ConfigHelper {
     result.hidePublicSite = isPublicSiteHidden(contentSettings);
     result.ga4MeasurementId = contentSettings?.ga4MeasurementId?.trim() || undefined;
     result.blogFooterHtml = contentSettings?.blogFooterHtml?.trim() || undefined;
+    result.announcementBanner = contentSettings?.announcementBanner || undefined;
     result.keyName = keyName;
     result.siteId = siteId;
     return result;

@@ -324,13 +324,90 @@ test.describe("Mobile dashboard tile layout", () => {
     await expect(page).toHaveURL(/\/mobile\/more/, { timeout: 15000 });
   });
 
-  test("features three photo links in the moving row and lists the rest when the church picks Scrolling (automatic) and list", async ({ page }) => {
+  // ChurchAppsSupport#1545: the moving row carries every photo link (so it moves on wide screens too).
+  // ChurchAppsSupport#1573: the list beneath skips links already in the tab bar, here the first three.
+  test("moves every photo link and lists the ones not in the tab bar beneath when the church picks Scrolling (automatic) and list", async ({ page }) => {
     await setTileLayout("autoscrolllist");
     await openWithLinks(page, FIVE_LINKS);
-    await expect(page.getByTestId("home-tile-scroll").getByRole("link")).toHaveCount(3);
-    await expect(page.getByTestId("home-tile-scroll-dots").getByRole("button")).toHaveCount(3);
-    await expect(page.getByTestId("home-tile-list").locator(".kit-row")).toHaveCount(2);
+    await expect(page.getByTestId("home-tile-scroll").getByRole("link")).toHaveCount(5);
+    await expect(page.getByTestId("home-tile-scroll-dots").getByRole("button")).toHaveCount(5);
+    const list = page.getByTestId("home-tile-list");
+    const rows = list.locator(".kit-row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("Find a Group");
+    await expect(rows.nth(1)).toContainText("Give Online");
+    for (const name of ["Watch Sermons", "Read the Bible", "Join Live"]) await expect(list.locator(".kit-row", { hasText: name })).toHaveCount(0);
     await expect(tileSection(page).getByRole("link", { name: "All", exact: true })).toHaveAttribute("href", /\/mobile\/more/);
+  });
+
+  // ChurchAppsSupport#1573: on wide screens the header carries five links, so the list beneath the row starts at the sixth.
+  test.describe("on a wide screen", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("lists only the photo links not in the header beneath the moving row in Scrolling (automatic) and list", async ({ page }) => {
+      const SIX_LINKS = [
+        ...FIVE_LINKS,
+        { id: "TILE6", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "checkin", text: "Check In", sort: 6, photo: "/images/group.jpg", visibility: "everyone" }
+      ];
+      await setTileLayout("autoscrolllist");
+      await openWithLinks(page, SIX_LINKS);
+      await expect(page.getByTestId("home-tile-scroll").getByRole("link")).toHaveCount(6);
+      const rows = page.getByTestId("home-tile-list").locator(".kit-row");
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toContainText("Check In");
+    });
+  });
+
+  // ChurchAppsSupport#1573: "More from" pills skip the links already in the menu on screen,
+  // the five header links on md+ and the three tab-bar links on a phone.
+  const SIX_PILL_LINKS = [
+    { id: "PILL1", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "directory", text: "Member Directory", sort: 1, visibility: "everyone" },
+    { id: "PILL2", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "checkin", text: "Check In", sort: 2, visibility: "everyone" },
+    { id: "PILL3", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "lessons", text: "Lessons", sort: 3, visibility: "everyone" },
+    { id: "PILL4", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "bible", text: "Bible", sort: 4, visibility: "everyone" },
+    { id: "PILL5", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "stream", text: "Live", sort: 5, visibility: "everyone" },
+    { id: "PILL6", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "registrations", text: "Event Registrations", sort: 6, visibility: "everyone" }
+  ];
+  const openPills = async (page: Page) => {
+    await page.route(/\/links\/church\/[^/]+\?category=b1Tab/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(SIX_PILL_LINKS) }));
+    await page.goto("/mobile/dashboard");
+    const pills = page.getByRole("region", { name: new RegExp(`More from ${DEMO_CHURCH.NAME}`, "i") });
+    await expect(pills.getByRole("link", { name: "Event Registrations", exact: true })).toBeVisible({ timeout: 30000 });
+    return pills;
+  };
+
+  test.describe("pills on a wide screen", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("skips all five header links in the More from pills", async ({ page }) => {
+      const pills = await openPills(page);
+      for (const name of ["Member Directory", "Check In", "Lessons", "Bible", "Live"]) await expect(pills.getByRole("link", { name, exact: true })).toHaveCount(0);
+    });
+  });
+
+  test("skips only the three tab-bar links in the More from pills on a phone", async ({ page }) => {
+    const pills = await openPills(page);
+    await expect(pills.getByRole("link", { name: "Member Directory", exact: true })).toHaveCount(0);
+    await expect(pills.getByRole("link", { name: "Bible", exact: true })).toBeVisible();
+  });
+
+  // ChurchAppsSupport#1545: the list under the grid stops at three rows; All opens the rest.
+  test("lists at most three photo links under the grid in Grid and list", async ({ page }) => {
+    const SEVEN_LINKS = [
+      ...FIVE_LINKS,
+      { id: "TILE6", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "groups", text: "Serve Team", sort: 6, photo: "/images/group.jpg", visibility: "everyone" },
+      { id: "TILE7", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "donation", text: "Summer Camp", sort: 7, photo: "/images/group.jpg", visibility: "everyone" }
+    ];
+    await setTileLayout("gridlist");
+    await openWithLinks(page, SEVEN_LINKS);
+    await expect(page.getByTestId("home-tile-grid").getByRole("link")).toHaveCount(3);
+    const list = page.getByTestId("home-tile-list");
+    await expect(list.locator(".kit-row")).toHaveCount(3);
+    for (const name of ["Find a Group", "Give Online", "Serve Team"]) await expect(list.locator(".kit-row", { hasText: name })).toBeVisible();
+    await expect(list.locator(".kit-row", { hasText: "Summer Camp" })).toHaveCount(0);
+    const all = tileSection(page).getByRole("link", { name: "All", exact: true });
+    await all.click();
+    await expect(page).toHaveURL(/\/mobile\/more/, { timeout: 15000 });
   });
 
   test("shows only the featured tiles, with no list or All link, when there are three or fewer", async ({ page }) => {
@@ -399,6 +476,25 @@ test.describe("Mobile tab folders", () => {
     await expect(tabBar).toBeVisible({ timeout: 30000 });
     await expect(tabBar).not.toContainText("Folder Sermons");
     await expect(tabBar).not.toContainText("Folder Bible");
+    // A folder in the tab bar keeps its tabs off Home.
+    await expect(page.getByRole("link", { name: "Folder Sermons" })).toHaveCount(0);
+  });
+
+  // ChurchAppsSupport#1583: a folder below the tab bar lists its tabs under its name in "More from".
+  test("a folder below the tab bar shows its tabs as captioned chips in More from", async ({ page }) => {
+    const tabBarLinks = [
+      { id: "BAR1", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "directory", text: "Member Directory", sort: 0.1, visibility: "everyone" },
+      { id: "BAR2", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "checkin", text: "Check In", sort: 0.2, visibility: "everyone" },
+      { id: "BAR3", churchId: DEMO_CHURCH.ID, category: "b1Tab", linkType: "lessons", text: "Lessons", sort: 0.3, visibility: "everyone" }
+    ];
+    await mockLinks(page, [...tabBarLinks, ...FOLDER_LINKS]);
+    await page.goto("/mobile/dashboard");
+    const more = page.getByRole("region", { name: new RegExp(`More from ${DEMO_CHURCH.NAME}`, "i") });
+    await expect(more.getByRole("link", { name: "Folder Sermons" })).toHaveAttribute("href", /\/mobile\/sermons/, { timeout: 30000 });
+    await expect(more.getByRole("link", { name: "Folder Bible" })).toBeVisible();
+    await expect(more.getByRole("link", { name: "Portal" })).toHaveCount(0);
+    await expect(more.getByTestId("home-folder-pills")).toContainText("Portal");
+    await expect(more.getByText("Folder Staff Stream")).toHaveCount(0);
   });
 
   test("a folder whose tabs all have photos shows them as tiles", async ({ page }) => {
@@ -408,6 +504,28 @@ test.describe("Mobile tab folders", () => {
     const grid = page.getByTestId("folder-tile-grid");
     await expect(grid.getByRole("link", { name: "Folder Sermons" })).toBeVisible({ timeout: 30000 });
     await expect(grid.getByRole("link", { name: "Folder Bible" })).toBeVisible();
+  });
+
+  // ChurchAppsSupport#1612: each tab with a photo is a full-width banner; tabs without one are rows beneath.
+  test("a folder shows photo tabs as full-width banners above the tabs without a photo", async ({ page }) => {
+    const photo = "/images/group.jpg";
+    await mockLinks(page, FOLDER_LINKS.map((l) => (l.id === "FOLDC1" ? { ...l, photo } : l)));
+    await page.goto("/mobile/folder?id=FOLD1&title=Portal");
+    const main = page.locator("main");
+    const grid = page.getByTestId("folder-tile-grid");
+    const banner = grid.getByRole("link", { name: "Folder Sermons" });
+    await expect(banner).toBeVisible({ timeout: 30000 });
+    await expect(grid.getByRole("link")).toHaveCount(1);
+    await expect(banner).toHaveCSS("background-image", /\/images\/group\.jpg/);
+    const [bannerBox, gridBox] = [await banner.boundingBox(), await grid.boundingBox()];
+    expect(bannerBox!.width).toBeCloseTo(gridBox!.width, 0);
+    expect(bannerBox!.height).toBeGreaterThanOrEqual(150);
+
+    const row = main.getByRole("link", { name: "Folder Bible" });
+    await expect(row).toHaveAttribute("href", /\/mobile\/bible/);
+    await expect(grid.getByRole("link", { name: "Folder Bible" })).toHaveCount(0);
+    expect((await row.boundingBox())!.y).toBeGreaterThan(bannerBox!.y + bannerBox!.height);
+    await expect(main.getByText("Folder Staff Stream")).toHaveCount(0);
   });
 
   test("an unknown folder shows an empty state", async ({ page }) => {

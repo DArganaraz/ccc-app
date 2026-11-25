@@ -1,5 +1,4 @@
 import { Locale } from "@churchapps/apphelper";
-import { HYMNS_ENABLED } from "@/features/hymns/enabled";
 
 // `radius` is numeric for backwards-compat; `radiusVar` is CSS-variable for new code inheriting admin overrides.
 export const mobileTheme = {
@@ -110,8 +109,8 @@ export const SCREEN_TITLES: Record<string, string> = new Proxy({} as Record<stri
       plan: Locale.label("mobile.screenTitles.plans"),
       plans: Locale.label("mobile.screenTitles.plans"),
       planDetails: Locale.label("mobile.screenTitles.planDetails"),
+      songs: Locale.label("mobile.screenTitles.songs"),
       sermons: Locale.label("mobile.screenTitles.sermons"),
-      hymns: "Hymns",
       sermonDetails: Locale.label("mobile.screenTitles.sermonDetails"),
       news: Locale.label("mobile.dashboard.news"),
       newsDetails: Locale.label("mobile.dashboard.news"),
@@ -165,6 +164,7 @@ export const linkTypeToRoute = (
     case "groups": return "/mobile/groups";
     case "directory": return "/mobile/community";
     case "plans": return "/mobile/plans";
+    case "songs": return "/mobile/songs";
     case "checkin": return "/mobile/checkin";
     case "lessons": return "/mobile/lessons";
     case "donation": return "/mobile/donate";
@@ -172,7 +172,6 @@ export const linkTypeToRoute = (
     case "bible": return "/mobile/bible";
     case "votd": return "/mobile/votd";
     case "sermons": return "/mobile/sermons";
-    case "hymns": return HYMNS_ENABLED ? "/mobile/hymns" : null;
     case "stream": return "/mobile/stream";
     case "registrations": return "/mobile/registrations";
     case "requests": return "/mobile/myRequests";
@@ -205,6 +204,7 @@ export const linkTypeToIcon = (linkType?: string, itemIcon?: string): string => 
     case "groups": return "groups";
     case "directory": return "people";
     case "plans": return "event_note";
+    case "songs": return "music_note";
     case "checkin": return "how_to_reg";
     case "lessons": return "menu_book";
     case "donation": return "volunteer_activism";
@@ -212,7 +212,6 @@ export const linkTypeToIcon = (linkType?: string, itemIcon?: string): string => 
     case "bible": return "menu_book";
     case "votd": return "auto_stories";
     case "sermons": return "play_circle";
-    case "hymns": return "music_note";
     case "stream": return "live_tv";
     case "url": return "public";
     case "folder": return "folder";

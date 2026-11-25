@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PersonHelper, WrapperPageProps } from "@/helpers";
 import { Loading } from "@churchapps/apphelper";
 import { FormSubmissionEdit } from "@churchapps/apphelper/forms";
+import { MarkdownPreviewLight } from "@churchapps/apphelper/markdown";
 import { DateHelper } from "@churchapps/apphelper";
 import { ApiHelper, Locale } from "@churchapps/apphelper";
 import type { FormInterface } from "@churchapps/helpers";
@@ -15,6 +16,14 @@ interface Props extends WrapperPageProps {
 }
 
 type StandaloneFormInterface = FormInterface & { description?: string; displayMode?: "standard" | "conversational"; thankYouMessage?: string; photoUrl?: string };
+
+const isRestrictedResponse = (e: unknown) => {
+  try {
+    return !!JSON.parse((e as Error).message).restricted;
+  } catch {
+    return false;
+  }
+};
 
 export function FormPage(props: Props) {
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -43,8 +52,14 @@ export function FormPage(props: Props) {
       if (data.restricted) setAddFormId(props.formId);
       else setUnRestrictedFormId(props.formId);
       setForm(data);
-    } catch {
-      setLoadFailed(true);
+    } catch (e) {
+      // The Api answers an anonymous request for a restricted form with 401 {"restricted":true}: that is the
+      // sign-in prompt below, not a load failure. (The server-rendered page already shows the prompt; without this
+      // the client load replaced it with "form not found" as soon as the page hydrated.)
+      if (isRestrictedResponse(e)) {
+        setRestrictedForm(true);
+        setAddFormId(props.formId);
+      } else setLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -95,7 +110,7 @@ export function FormPage(props: Props) {
           <img src={form.photoUrl} alt={form.name || ""} data-testid="form-header-photo" style={{ display: "block", width: "100%", aspectRatio: "16 / 9", objectFit: "cover", borderRadius: 8, marginBottom: 16 }} />
         )}
         {!isFormSubmitted && form?.description && (
-          <p data-testid="form-description" style={{ whiteSpace: "pre-wrap" }}>{form.description}</p>
+          <div data-testid="form-description"><MarkdownPreviewLight value={form.description} breaks /></div>
         )}
         {isFormSubmitted
           ? (

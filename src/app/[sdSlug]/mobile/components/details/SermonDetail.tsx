@@ -4,65 +4,30 @@ import React, { useMemo, useState, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import { Box, Button, Skeleton, Snackbar, Typography } from "@mui/material";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import HeadphonesIcon from "@mui/icons-material/Headphones";
 import ShareIcon from "@mui/icons-material/Share";
 import { ApiHelper, Locale } from "@churchapps/apphelper";
 import { useQuery } from "@tanstack/react-query";
 import type { PlaylistInterface, SermonInterface } from "@churchapps/helpers";
 import { ConfigurationInterface } from "@/helpers/ConfigHelper";
+import { EnvironmentHelper } from "@/helpers/EnvironmentHelper";
 import { mobileTheme } from "../mobileTheme";
 import { PageHead, Plate, PlateSection, QuietEmpty, RowList, TextLink } from "../kit";
-import { MediaFrame, SermonRow, sermonHref, sermonMeta, useChurchSermons } from "../SermonCard";
+import { MediaFrame, SermonRow, sermonHref, sermonMeta, useChurchPlaylists, useChurchSermons } from "../SermonCard";
+import { sermonThumbnail } from "@/helpers/sermonList";
+import { buildEmbedUrl, buildExternalUrl, sermonAudioUrl, sermonDownloadHref } from "../sermonAudio";
 
 interface Props {
   id: string;
   config: ConfigurationInterface;
 }
 
-const safeHttpUrl = (url?: string) => (url && /^https?:\/\//i.test(url) ? url : null);
-
-const buildEmbedUrl = (sermon: SermonInterface | null): string | null => {
-  if (!sermon) return null;
-  const videoType = (sermon as any).videoType as string | undefined;
-  const videoData = (sermon as any).videoData as string | undefined;
-  const videoUrl = (sermon as any).videoUrl as string | undefined;
-
-  if (videoType && videoData) {
-    switch (videoType) {
-      case "youtube": return `https://www.youtube.com/embed/${videoData}?autoplay=1&rel=0&modestbranding=1`;
-      case "youtube_channel": return `https://www.youtube.com/embed/live_stream?channel=${videoData}&autoplay=1`;
-      case "vimeo": return `https://player.vimeo.com/video/${videoData}?autoplay=1`;
-      case "facebook": return `https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fvideo.php%3Fv%3D${videoData}&show_text=0&autoplay=1&allowFullScreen=1`;
-      default: return safeHttpUrl(videoData);
-    }
-  }
-
-  return safeHttpUrl(videoUrl);
-};
-
-const buildExternalUrl = (sermon: SermonInterface | null): string | null => {
-  if (!sermon) return null;
-  const videoType = (sermon as any).videoType as string | undefined;
-  const videoData = (sermon as any).videoData as string | undefined;
-  const videoUrl = (sermon as any).videoUrl as string | undefined;
-
-  if (videoType && videoData) {
-    switch (videoType) {
-      case "youtube": return `https://www.youtube.com/watch?v=${videoData}`;
-      case "youtube_channel": return `https://www.youtube.com/channel/${videoData}/live`;
-      case "vimeo": return `https://vimeo.com/${videoData}`;
-      case "facebook": return `https://www.facebook.com/video.php?v=${videoData}`;
-      default: return safeHttpUrl(videoData);
-    }
-  }
-
-  return safeHttpUrl(videoUrl);
-};
-
 export const SermonDetail = ({ id, config }: Props) => {
   const tc = mobileTheme.colors;
   const churchId = config?.church?.id;
 
   const [showVideo, setShowVideo] = useState(false);
+  const [showAudio, setShowAudio] = useState(false);
   const [snackbar, setSnackbar] = useState<string | null>(null);
 
   const { data: sermon = null, isLoading: loading, isError } = useQuery<SermonInterface | null>({
@@ -72,7 +37,7 @@ export const SermonDetail = ({ id, config }: Props) => {
       if (churchId) {
         const list = await ApiHelper.getAnonymous(`/sermons/public/${churchId}`, "ContentApi");
         if (Array.isArray(list)) {
-          found = list.find((s: any) => s && s.id === id) || null;
+          found = list.find((s: SermonInterface) => s && s.id === id) || null;
         }
       }
       if (!found) {
@@ -101,7 +66,7 @@ export const SermonDetail = ({ id, config }: Props) => {
       try {
         const list = await ApiHelper.getAnonymous(`/playlists/public/${churchId}`, "ContentApi");
         if (Array.isArray(list)) {
-          const match = list.find((p: any) => p && p.id === playlistId) as PlaylistInterface | undefined;
+          const match = list.find((p: PlaylistInterface) => p && p.id === playlistId) as PlaylistInterface | undefined;
           return match?.title || null;
         }
       } catch {
@@ -116,10 +81,13 @@ export const SermonDetail = ({ id, config }: Props) => {
   });
 
   const { data: churchSermons = [] } = useChurchSermons(playlistId ? churchId : undefined);
+  // Series image stands in for sermons that have none of their own.
+  const { data: playlists = [] } = useChurchPlaylists(playlistId ? churchId : undefined);
   const inSeries = useMemo(() => churchSermons.filter((s) => s.playlistId === playlistId && s.id !== id).slice(0, 3), [churchSermons, playlistId, id]);
 
   const embedUrl = useMemo(() => buildEmbedUrl(sermon), [sermon]);
   const externalUrl = useMemo(() => buildExternalUrl(sermon), [sermon]);
+  const audioUrl = useMemo(() => sermonAudioUrl(sermon), [sermon]);
 
   const handleShare = useCallback(async () => {
     if (!sermon) return;
@@ -130,8 +98,8 @@ export const SermonDetail = ({ id, config }: Props) => {
     const text = `${Locale.label("mobile.details.checkOutSermon").replace("{}", title)} ${shareUrl}`.trim();
 
     try {
-      if (typeof navigator !== "undefined" && typeof (navigator as any).share === "function") {
-        await (navigator as any).share({ title, text, url: shareUrl });
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        await navigator.share({ title, text, url: shareUrl });
         return;
       }
     } catch {
@@ -181,6 +149,10 @@ export const SermonDetail = ({ id, config }: Props) => {
   const description = sermon.description;
   const canPlay = !!embedUrl;
   const showPlayer = showVideo && canPlay;
+  const canListen = !!audioUrl;
+  const showListener = showAudio && canListen;
+  const watch = () => { setShowAudio(false); setShowVideo(true); };
+  const listen = () => { setShowVideo(false); setShowAudio(true); };
   const sermonTitle = sermon.title || Locale.label("mobile.components.untitledSermon");
   const seriesHref = playlistId ? `/mobile/playlist/${playlistId}${playlistTitle ? `?title=${encodeURIComponent(playlistTitle)}` : ""}` : "";
 
@@ -201,15 +173,20 @@ export const SermonDetail = ({ id, config }: Props) => {
             )
             : (
               <MediaFrame
-                src={sermon.thumbnail}
+                src={sermonThumbnail(sermon, playlists)}
                 kicker={playlistTitle || undefined}
                 title={sermonTitle}
                 play={canPlay}
-                onClick={canPlay ? () => setShowVideo(true) : undefined}
+                onClick={canPlay ? watch : undefined}
                 ariaLabel={canPlay ? Locale.label("mobile.components.playSermon") : undefined}
               />
             )}
         </Box>
+        {showListener && (
+          <Box sx={{ maxWidth: 880, pt: "12px" }}>
+            <audio controls autoPlay preload="none" src={audioUrl!} style={{ width: "100%", display: "block" }} data-testid="sermon-audio" />
+          </Box>
+        )}
       </Box>
 
       <PageHead
@@ -222,8 +199,13 @@ export const SermonDetail = ({ id, config }: Props) => {
         )}
       >
         {canPlay && !showPlayer && (
-          <Button variant="contained" onClick={() => setShowVideo(true)} startIcon={<PlayArrowIcon />}>
+          <Button variant="contained" onClick={watch} startIcon={<PlayArrowIcon />}>
             {Locale.label("mobile.details.watchSermon")}
+          </Button>
+        )}
+        {canListen && !showListener && (
+          <Button variant={canPlay ? "outlined" : "contained"} onClick={listen} startIcon={<HeadphonesIcon />}>
+            {Locale.label("mobile.details.listenSermon")}
           </Button>
         )}
         <Button variant="outlined" onClick={handleShare} startIcon={<ShareIcon />}>
@@ -232,6 +214,11 @@ export const SermonDetail = ({ id, config }: Props) => {
         <TextLink onClick={handleOpenExternal} disabled={!externalUrl}>
           {Locale.label("mobile.details.openLink")}
         </TextLink>
+        {canListen && churchId && (
+          <TextLink href={sermonDownloadHref(EnvironmentHelper.Common.ContentApi, churchId, sermon.id!)} download>
+            {Locale.label("mobile.details.downloadAudio")}
+          </TextLink>
+        )}
       </PageHead>
 
       {(description || playlistId) && (
@@ -249,7 +236,7 @@ export const SermonDetail = ({ id, config }: Props) => {
               action={<TextLink href={seriesHref}>{Locale.label("mobile.sermons.allInSeries")}</TextLink>}
             >
               {inSeries.length > 0
-                ? <RowList>{inSeries.map((s) => <SermonRow key={s.id} sermon={s} href={sermonHref(s, { playlistId, playlistTitle: playlistTitle || undefined })} />)}</RowList>
+                ? <RowList>{inSeries.map((s) => <SermonRow key={s.id} sermon={s} href={sermonHref(s, { playlistId, playlistTitle: playlistTitle || undefined })} playlists={playlists} />)}</RowList>
                 : <QuietEmpty>{Locale.label("mobile.sermons.noOtherSermons")}</QuietEmpty>}
             </PlateSection>
           )}

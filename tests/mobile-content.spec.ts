@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mobileLogoutButton } from "./helpers/mobile";
 import { SEED_PLAYLISTS } from "./helpers/fixtures";
+import { getApi, apiCall } from "./helpers/api";
 
 test.describe("Mobile content screens", () => {
   test("sermons screen loads with logged-in chrome", async ({ page }) => {
@@ -61,6 +62,13 @@ test.describe("Mobile content screens", () => {
   test("lessons screen renders", async ({ page }) => {
     await page.goto("/mobile/lessons");
     await expect(mobileLogoutButton(page)).toBeVisible();
+  });
+
+  // lessons.church's /login refuses framing; the tab hands the session over through the frameable /b1/login.
+  test("lessons screen frames the lessons.church B1 handoff, not its login page", async ({ page }) => {
+    await page.route(/lessons\.church\//, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Lessons</h1>" }));
+    await page.goto("/mobile/lessons");
+    await expect(page.locator('iframe[title="Lessons"]')).toHaveAttribute("src", /lessons\.church\/b1\/login\?returnUrl=\/b1\/person&churchId=CHU00000001#jwt=/, { timeout: 30000 });
   });
 
   test("votd screen renders", async ({ page }) => {
@@ -186,11 +194,76 @@ test.describe("Mobile content screens", () => {
     await expect(page.locator("main")).toContainText(/The Power of Faith/i, { timeout: 15000 });
   });
 
+  test("a series lists its newest sermon first and Play from start opens the oldest", async ({ page }) => {
+    const api = await getApi("demo", "ContentApi");
+    const contentUrl = (path: string) => `${process.env.API_BASE || "http://localhost:8084"}/content${path}`;
+    const marker = `Series order ${Date.now()}`;
+    const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const saved = await apiCall(api, "post", contentUrl("/sermons"), [
+      { churchId: api.churchId, title: `${marker} Older`, videoType: "youtube", videoData: "dQw4w9WgXcQ", publishDate: daysAgo(2), playlistId: SEED_PLAYLISTS.SUNDAY_SERMONS.id },
+      { churchId: api.churchId, title: `${marker} Newer`, videoType: "youtube", videoData: "dQw4w9WgXcQ", publishDate: daysAgo(1), playlistId: SEED_PLAYLISTS.SUNDAY_SERMONS.id }
+    ]);
+    expect(saved.ok()).toBeTruthy();
+    const sermonIds = ((await saved.json()) as { id: string }[]).map(({ id }) => id);
+    try {
+      await page.goto(`/mobile/playlist/${SEED_PLAYLISTS.SUNDAY_SERMONS.id}`);
+      const rows = page.getByRole("region", { name: "Sermons" }).getByRole("link");
+      await expect(rows.first()).toContainText(`${marker} Newer`, { timeout: 15000 });
+      await expect(rows.nth(1)).toContainText(`${marker} Older`);
+      const oldestHref = await rows.last().getAttribute("href");
+      await expect(page.getByRole("link", { name: "Play from start" })).toHaveAttribute("href", oldestHref!);
+    } finally {
+      for (const id of sermonIds) await apiCall(api, "delete", contentUrl(`/sermons/${id}`));
+    }
+  });
+
   test("sermon detail puts the player first with text-link verbs", async ({ page }) => {
     await page.goto("/mobile/sermons/SER00000001");
     await expect(page.getByRole("heading", { level: 1, name: /The Power of Faith/i })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole("button", { name: /Watch Sermon/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Share$/ })).toBeVisible();
     await expect(page.getByRole("region", { name: "In this series" }).getByRole("link", { name: "All in series" })).toHaveAttribute("href", /\/mobile\/playlist\/PLY00000001/);
+  });
+
+  test("a sermon without its own image shows its series image", async ({ page }) => {
+    const api = await getApi("demo", "ContentApi");
+    const contentUrl = (path: string) => `${process.env.API_BASE || "http://localhost:8084"}/content${path}`;
+    const unique = `No image sermon ${Date.now()}`;
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const saved = await apiCall(api, "post", contentUrl("/sermons"), [{ churchId: api.churchId, title: unique, videoType: "youtube", videoData: "dQw4w9WgXcQ", publishDate: yesterday, playlistId: SEED_PLAYLISTS.SUNDAY_SERMONS.id }]);
+    expect(saved.ok()).toBeTruthy();
+    const sermonId = (await saved.json())[0].id as string;
+    try {
+      await page.goto(`/mobile/sermons/${sermonId}`);
+      await expect(page.getByRole("heading", { level: 1, name: unique })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("button", { name: "Play sermon" }).locator("img")).toHaveAttribute("src", /sunday-sermons\.jpg/);
+    } finally {
+      await apiCall(api, "delete", contentUrl(`/sermons/${sermonId}`));
+    }
+  });
+
+  test("an audio-only sermon plays and downloads its podcast audio", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const api = await getApi("demo", "ContentApi");
+    const contentUrl = (path: string) => `${process.env.API_BASE || "http://localhost:8084"}/content${path}`;
+    const unique = `Audio sermon ${Date.now()}`;
+    const audioUrl = `https://example.com/${Date.now()}.mp3`;
+    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const saved = await apiCall(api, "post", contentUrl("/sermons"), [{ churchId: api.churchId, title: unique, audioUrl, publishDate: yesterday, playlistId: SEED_PLAYLISTS.SUNDAY_SERMONS.id }]);
+    expect(saved.ok()).toBeTruthy();
+    const sermonId = (await saved.json())[0].id as string;
+    try {
+      await page.goto(`/mobile/sermons/${sermonId}`);
+      await expect(page.getByRole("heading", { level: 1, name: unique })).toBeVisible({ timeout: 15000 });
+      await expect(page.getByRole("button", { name: /Watch Sermon/i })).toHaveCount(0);
+      const download = page.getByRole("link", { name: "Download audio" });
+      await expect(download).toHaveAttribute("href", new RegExp(`^/api/podcast/download\\?url=.*sermons%2Frss%2FCHU00000001&guid=${sermonId}$`));
+      await expect(download).toHaveAttribute("download", "");
+      await page.getByRole("button", { name: "Listen" }).click();
+      await expect(page.getByTestId("sermon-audio")).toHaveAttribute("src", audioUrl);
+      await expect(page.getByRole("button", { name: "Listen" })).toHaveCount(0);
+    } finally {
+      await apiCall(api, "delete", contentUrl(`/sermons/${sermonId}`));
+    }
   });
 });

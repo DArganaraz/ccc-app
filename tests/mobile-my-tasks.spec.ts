@@ -8,6 +8,7 @@ const DEMO_PERSON = "PER00000082";
 test.describe.serial("Mobile my cards and tasks", () => {
   let ctx: APIRequestContext;
   let headers: Record<string, string>;
+  let messagingHeaders: Record<string, string>;
   let cardId = "";
   let taskId = "";
 
@@ -17,6 +18,7 @@ test.describe.serial("Mobile my cards and tasks", () => {
     const uc = login.userChurches.find((c: any) => c.church?.id === "CHU00000001");
     const doing = uc.apis.find((a: any) => a.keyName === "DoingApi");
     headers = { Authorization: `Bearer ${doing.jwt}` };
+    messagingHeaders = { Authorization: `Bearer ${uc.apis.find((a: any) => a.keyName === "MessagingApi").jwt}` };
 
     // A card about Donald Clark on the Membership Class "Attended" step (no outcomes), assigned to the demo user.
     const card = await (await ctx.post(`${API}/doing/tasks/addToWorkflow`, {
@@ -61,6 +63,9 @@ test.describe.serial("Mobile my cards and tasks", () => {
     await expect(taskSheet.getByText("Michael Davis", { exact: true })).toBeVisible({ timeout: 15000 });
     await expect(taskSheet.getByText("Donald Clark", { exact: true })).toBeVisible();
     await expect(taskSheet.getByRole("button", { name: "Complete" })).toHaveCount(0);
+    // ChurchAppsSupport#1574: the assignee can call or email the person the task is about.
+    await expect(taskSheet.getByTestId("task-contact-phone")).toHaveAttribute("href", /^tel:\(217\) 555-25/, { timeout: 15000 });
+    await expect(taskSheet.getByTestId("task-contact-email")).toHaveAttribute("href", "mailto:donald.clark@email.com");
   });
 
   test("a card opens a sheet that snoozes and completes it", async ({ page }) => {
@@ -73,6 +78,8 @@ test.describe.serial("Mobile my cards and tasks", () => {
     await expect(sheet.getByRole("heading", { name: "Donald Clark" })).toBeVisible({ timeout: 15000 });
     await expect(sheet.getByText("Attended")).toBeVisible({ timeout: 15000 });
     await expect(sheet.getByRole("link", { name: "Donald Clark" })).toHaveAttribute("href", "/mobile/community/PER00000080");
+    await expect(sheet.getByTestId("task-contact-phone")).toHaveAttribute("href", /^tel:\(217\) 555-25/, { timeout: 15000 });
+    await expect(sheet.getByTestId("task-contact-email")).toHaveAttribute("href", "mailto:donald.clark@email.com");
     await expect(sheet.getByText("Notes", { exact: true })).toBeVisible();
 
     await sheet.getByRole("button", { name: "3 days" }).click();
@@ -125,6 +132,26 @@ test.describe.serial("Mobile my cards and tasks", () => {
     await expect(tasksList.getByTestId("task-row-task").first()).toContainText("Newer task about Donald Clark");
   });
 
+  // ChurchAppsSupport#1577: a task and a card show when they were created, date and time.
+  test("task and card sheets show the full creation date and time", async ({ page }) => {
+    const base = { status: "Open", assignedToType: "person", assignedToId: DEMO_PERSON, assignedToLabel: "Demo User", associatedWithType: "person", associatedWithId: "PER00000080", associatedWithLabel: "Donald Clark", createdByLabel: "Michael Davis" };
+    await page.route("**/doing/tasks/cards/my", (route) => route.fulfill({ json: [{ ...base, id: "CRDTIME", workflowId: "WFL00000002", stepId: "WFS00000005", taskNumber: 905, title: "Timed card for Donald Clark", dateCreated: "2026-11-14T19:37:00Z" }] }));
+    await page.route(/\/doing\/tasks$/, (route) => route.fulfill({ json: [{ ...base, id: "TSKTIME", taskNumber: 906, title: "Timed task about Donald Clark", dateCreated: "2026-11-14T19:37:00Z" }] }));
+    const dateTime = /Nov 1[45], 2026,? \d{1,2}:37\s?[AP]M/;
+
+    await page.goto("/mobile/me");
+    await expect(mobileSignedInChrome(page)).toBeVisible({ timeout: 30000 });
+    await page.locator("main").getByTestId("task-row-task").filter({ hasText: "Timed task about Donald Clark" }).click({ timeout: 20000 });
+    await expect(page.getByRole("dialog").getByText(dateTime)).toBeVisible({ timeout: 15000 });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 15000 });
+
+    await page.locator("main").getByTestId("task-row-card").filter({ hasText: "Donald Clark" }).first().click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("Created", { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(sheet.getByText(dateTime)).toBeVisible();
+  });
+
   test("sections stay hidden when nothing is assigned", async ({ page }) => {
     await page.route("**/doing/tasks/cards/my", (route) => route.fulfill({ json: [] }));
     await page.route(/\/doing\/tasks$/, (route) => route.fulfill({ json: [] }));
@@ -138,5 +165,24 @@ test.describe.serial("Mobile my cards and tasks", () => {
     await page.goto("/mobile/dashboard");
     await expect(mobileSignedInChrome(page)).toBeVisible({ timeout: 30000 });
     await expect(page.locator("main").getByTestId("home-tasks-section")).toHaveCount(0);
+  });
+
+  // ChurchAppsSupport#1635: tapping a "New Assignment" notification did nothing.
+  test("a task assignment notification opens the task", async ({ page }) => {
+    const marker = `New Assignment: Call Donald Clark about ushers ${Date.now()}`;
+    expect((await ctx.post(`${API}/messaging/notifications/create`, { headers: messagingHeaders, data: { peopleIds: [DEMO_PERSON], contentType: "task", contentId: taskId, message: marker } })).ok()).toBeTruthy();
+    try {
+      await page.goto("/mobile/notifications");
+      const row = page.locator("main").getByText(marker).first();
+      await expect(row).toBeVisible({ timeout: 30000 });
+      await row.click();
+      await expect(page).toHaveURL(/\/mobile\/myTasks\?task=/, { timeout: 30000 });
+      await expect(page.getByRole("dialog").getByText("Michael Davis", { exact: true })).toBeVisible({ timeout: 20000 });
+    } finally {
+      const mine: any[] = await (await ctx.get(`${API}/messaging/notifications/my`, { headers: messagingHeaders })).json().catch(() => []);
+      for (const n of Array.isArray(mine) ? mine : []) {
+        if (n.message === marker) await ctx.delete(`${API}/messaging/notifications/CHU00000001/${n.id}`, { headers: messagingHeaders }).catch(() => {});
+      }
+    }
   });
 });
