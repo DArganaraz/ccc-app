@@ -215,6 +215,11 @@ export const EventRegisterPage = ({ eventId, config }: Props) => {
           )}
         </Plate>
         <Actions>
+          {!waitlisted && (
+            <Button variant="outlined" fullWidth href={ApiHelper.getConfig("ContentApi")?.url + "/events/public/" + churchId + "/" + eventId + "/ical"} download={(event.title || "event") + ".ics"}>
+              {Locale.label("eventPage.addToCalendar")}
+            </Button>
+          )}
           <Button variant="contained" fullWidth onClick={handleBack}>{Locale.label("mobile.screens.done")}</Button>
         </Actions>
       </Box>

@@ -118,6 +118,7 @@ export function EventRegister({ churchId, eventId, event }: Props) {
   // Confirmation step
   if (reg.step === "confirm" && reg.registration) {
     const waitlisted = reg.registration.status === "waitlisted";
+    const icsUrl = ApiHelper.getConfig("ContentApi")?.url + "/events/public/" + churchId + "/" + eventId + "/ical";
     return (
       <Card sx={{ borderRadius: 2 }}>
         <CardContent sx={{ textAlign: "center", py: 4 }}>
@@ -145,6 +146,11 @@ export function EventRegister({ churchId, eventId, event }: Props) {
               </>
             )}
           </Stack>
+          {!waitlisted && (
+            <Button variant="outlined" startIcon={<Icon>event</Icon>} href={icsUrl} download={(event.title || "event") + ".ics"} sx={{ mt: 3 }} data-testid="register-add-to-calendar">
+              {Locale.label("eventPage.addToCalendar")}
+            </Button>
+          )}
         </CardContent>
       </Card>
     );
