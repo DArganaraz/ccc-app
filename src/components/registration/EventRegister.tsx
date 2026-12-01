@@ -7,6 +7,7 @@ import {
 } from "@mui/material";
 import { ApiHelper, DateHelper, Locale } from "@churchapps/apphelper";
 import { FormSubmissionEdit } from "@churchapps/apphelper/forms";
+import { MarkdownPreviewLight } from "@churchapps/apphelper/markdown";
 import type { EventInterface, FormSubmissionInterface } from "@churchapps/helpers";
 import UserContext from "@/context/UserContext";
 import { formatMoney, useEventRegistration, type RegType, type RegistrationEvent } from "./useEventRegistration";
@@ -385,7 +386,9 @@ export function EventRegister({ churchId, eventId, event }: Props) {
         )}
 
         {event.description && (
-          <Typography variant="body2" sx={{ mb: 2 }}>{event.description}</Typography>
+          <Box sx={{ mb: 2, fontSize: 14, lineHeight: 1.55, "& p": { mt: 0, mb: 1 }, "& ul, & ol": { mt: 0, mb: 1, pl: 2.75 } }}>
+            <MarkdownPreviewLight value={event.description} />
+          </Box>
         )}
 
         {isFull && event.waitlistEnabled && (

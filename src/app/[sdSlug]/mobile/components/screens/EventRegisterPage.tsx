@@ -20,6 +20,7 @@ import RemoveIcon from "@mui/icons-material/Remove";
 import PersonAddIcon from "@mui/icons-material/PersonAdd";
 import { ApiHelper, DateHelper, Locale } from "@churchapps/apphelper";
 import { FormSubmissionEdit } from "@churchapps/apphelper/forms";
+import { MarkdownPreviewLight } from "@churchapps/apphelper/markdown";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EventInterface, FormSubmissionInterface } from "@churchapps/helpers";
 import UserContext from "@/context/UserContext";
@@ -230,7 +231,7 @@ export const EventRegisterPage = ({ eventId, config }: Props) => {
   const eventSection = (location || event.description || capacityLine || (isFull && event.waitlistEnabled)) ? (
     <PlateSection title={Locale.label("mobile.register.event")}>
       {location && <Typography sx={{ mb: event.description ? "8px" : 0, fontSize: 15, color: tc.text }}>{Locale.label("eventPage.where", "Where")}: {location}</Typography>}
-      {event.description && <Typography sx={{ fontSize: 15, color: tc.text, whiteSpace: "pre-wrap" }}>{event.description}</Typography>}
+      {event.description && <Box sx={{ fontSize: 15, color: tc.text, lineHeight: 1.5, "& p": { mt: 0, mb: "8px" }, "& ul, & ol": { mt: 0, mb: "8px", pl: "22px" } }}><MarkdownPreviewLight value={event.description} /></Box>}
       {capacityLine && <Typography sx={{ mt: event.description ? "8px" : 0, fontSize: 13.5, color: tc.textSecondary }}>{capacityLine}</Typography>}
       {isFull && event.waitlistEnabled && <Typography sx={{ mt: "8px", fontSize: 14, color: tc.warning }}>{Locale.label("registration.waitlist.eventFullJoin")}</Typography>}
     </PlateSection>
