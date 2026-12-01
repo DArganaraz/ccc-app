@@ -226,8 +226,10 @@ export const EventRegisterPage = ({ eventId, config }: Props) => {
     .replace("{}", String(steps.length)) + " · " + name;
 
   const capacityLine = event.capacity ? `${activeCount} / ${event.capacity} ${Locale.label("registration.spotsWord")}` : "";
-  const eventSection = (event.description || capacityLine || (isFull && event.waitlistEnabled)) ? (
+  const location = (event as EventInterface & { location?: string }).location;
+  const eventSection = (location || event.description || capacityLine || (isFull && event.waitlistEnabled)) ? (
     <PlateSection title={Locale.label("mobile.register.event")}>
+      {location && <Typography sx={{ mb: event.description ? "8px" : 0, fontSize: 15, color: tc.text }}>{Locale.label("eventPage.where", "Where")}: {location}</Typography>}
       {event.description && <Typography sx={{ fontSize: 15, color: tc.text, whiteSpace: "pre-wrap" }}>{event.description}</Typography>}
       {capacityLine && <Typography sx={{ mt: event.description ? "8px" : 0, fontSize: 13.5, color: tc.textSecondary }}>{capacityLine}</Typography>}
       {isFull && event.waitlistEnabled && <Typography sx={{ mt: "8px", fontSize: 14, color: tc.warning }}>{Locale.label("registration.waitlist.eventFullJoin")}</Typography>}

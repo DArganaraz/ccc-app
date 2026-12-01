@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 const loadSharedData = async (sdSlug: string, eventId: string) => {
   EnvironmentHelper.init();
-  const config = await ConfigHelper.load(sdSlug);
+  const config = await ConfigHelper.load(sdSlug, "website");
   const event: EventInterface = await ApiHelper.getAnonymous("/events/public/" + config.church.id + "/" + eventId, "ContentApi");
   return { config, event };
 };

@@ -377,6 +377,12 @@ export function EventRegister({ churchId, eventId, event }: Props) {
           <Icon sx={{ fontSize: 16, verticalAlign: "text-bottom", mr: 0.5 }}>schedule</Icon>
           {getDisplayTime()}
         </Typography>
+        {(event as EventInterface & { location?: string }).location && (
+          <Typography variant="body2" component="div" color="text.secondary" sx={{ mb: 1 }} data-testid="register-location">
+            <Icon sx={{ fontSize: 16, verticalAlign: "text-bottom", mr: 0.5 }}>place</Icon>
+            {(event as EventInterface & { location?: string }).location}
+          </Typography>
+        )}
 
         {event.description && (
           <Typography variant="body2" sx={{ mb: 2 }}>{event.description}</Typography>

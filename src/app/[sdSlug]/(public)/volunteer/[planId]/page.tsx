@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 const loadSharedData = async (sdSlug: string, planId: string) => {
   EnvironmentHelper.init();
-  const config = await ConfigHelper.load(sdSlug);
+  const config = await ConfigHelper.load(sdSlug, "website");
   const signupPlans: SignupPlanData[] = await ApiHelper.getAnonymous("/plans/public/signup/" + config.church.id, "DoingApi");
   const planData = (signupPlans || []).find((sp) => sp?.plan?.id === planId);
   return { config, planData };

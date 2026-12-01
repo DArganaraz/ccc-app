@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 
 const loadSharedData = async (sdSlug: string) => {
   EnvironmentHelper.init();
-  const config = await ConfigHelper.load(sdSlug);
+  const config = await ConfigHelper.load(sdSlug, "website");
   const signupPlans = await ApiHelper.getAnonymous("/plans/public/signup/" + config.church.id, "DoingApi");
   return { config, signupPlans };
 };
